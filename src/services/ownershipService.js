@@ -3,6 +3,7 @@
 const { Horizon } = require('@stellar/stellar-sdk');
 const { getRedisClient } = require('../config/redis');
 const logger = require('../utils/logger');
+const { verifyMultiSignerThreshold } = require('../../stellar-payment-platform/src/multisigner-verifier');
 
 const SIGNER_CACHE_TTL_MS = parseInt(process.env.SIGNER_CACHE_TTL_MS, 10) || 60000;
 const SIGNER_CACHE_PREFIX = 'signers:';
@@ -64,9 +65,45 @@ async function getAccountSigners(address) {
   return signers;
 }
 
-async function verifyOwnership(address, signerKey) {
+/**
+ * Verifies ownership of a Stellar account, supporting both single-signer
+ * and multi-sig accounts.
+ *
+ * @param {string} address - The Stellar account address
+ * @param {string|string[]} signerKey - Single signer key or array of signer keys
+ * @param {Object} options - Verification options
+ * @param {string} options.operationType - Operation type for threshold ('payment', 'management', 'high')
+ * @returns {Promise<boolean>} True if ownership is verified
+ */
+async function verifyOwnership(address, signerKey, options = {}) {
   const signers = await getAccountSigners(address);
-  return signers.some((signer) => signer.key === signerKey && signer.weight > 0);
+  
+  // Detect multi-sig accounts (more than one signer)
+  const isMultiSig = signers.length > 1;
+  
+  if (isMultiSig) {
+    // Delegate to multisigner-verifier.js for multi-sig accounts
+    const signerKeys = Array.isArray(signerKey) ? signerKey : [signerKey];
+    const operationType = options.operationType || 'management';
+    
+    try {
+      const result = await verifyMultiSignerThreshold(address, signerKeys, {
+        operationType,
+      });
+      return result.success;
+    } catch (err) {
+      logger.error('Multi-sig verification failed', {
+        address,
+        signerKeys,
+        error: err.message,
+      });
+      return false;
+    }
+  }
+  
+  // Fall back to single-signer verification for standard accounts
+  const signerKeyStr = Array.isArray(signerKey) ? signerKey[0] : signerKey;
+  return signers.some((signer) => signer.key === signerKeyStr && signer.weight > 0);
 }
 
 module.exports = {

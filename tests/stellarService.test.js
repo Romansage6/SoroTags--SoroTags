@@ -213,3 +213,47 @@ describe('retryHorizonRequest', () => {
     expect(delays).toContain(2000);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Horizon 404 for unfunded accounts (issue #95)
+// ---------------------------------------------------------------------------
+describe('Horizon 404 for unfunded accounts', () => {
+  it('returns NOT_FOUND with descriptive message for unfunded accounts', async () => {
+    const axios = require('axios');
+    axios.get = jest.fn().mockRejectedValue(makeError(404));
+
+    const { getAccount } = require('../src/services/stellarService');
+
+    await expect(getAccount('GUNFUNDED')).rejects.toMatchObject({
+      message: 'Account not found on Horizon. The address may not yet be funded.',
+      statusCode: 404,
+      code: 'NOT_FOUND',
+    });
+  });
+
+  it('returns NOT_FOUND for getAccountBalance on unfunded accounts', async () => {
+    const axios = require('axios');
+    axios.get = jest.fn().mockRejectedValue(makeError(404));
+
+    const { getAccountBalance } = require('../src/services/stellarService');
+
+    await expect(getAccountBalance('GUNFUNDED')).rejects.toMatchObject({
+      message: 'Account not found on Horizon. The address may not yet be funded.',
+      statusCode: 404,
+      code: 'NOT_FOUND',
+    });
+  });
+
+  it('returns NOT_FOUND for getTransactions on unfunded accounts', async () => {
+    const axios = require('axios');
+    axios.get = jest.fn().mockRejectedValue(makeError(404));
+
+    const { getTransactions } = require('../src/services/stellarService');
+
+    await expect(getTransactions('GUNFUNDED')).rejects.toMatchObject({
+      message: 'Account not found on Horizon. The address may not yet be funded.',
+      statusCode: 404,
+      code: 'NOT_FOUND',
+    });
+  });
+});

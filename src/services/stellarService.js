@@ -90,28 +90,61 @@ async function retryHorizonRequest(fn, maxAttempts = RETRY_MAX_ATTEMPTS) {
 
 async function getAccount(accountId) {
   return retryHorizonRequest(async () => {
-    const response = await axios.get(`${HORIZON_URL}/accounts/${accountId}`);
-    return response.data;
+    try {
+      const response = await axios.get(`${HORIZON_URL}/accounts/${accountId}`);
+      return response.data;
+    } catch (err) {
+      // Handle 404 specifically for unfunded accounts
+      if (err.response && err.response.status === 404) {
+        const notFoundError = new Error('Account not found on Horizon. The address may not yet be funded.');
+        notFoundError.statusCode = 404;
+        notFoundError.code = 'NOT_FOUND';
+        throw notFoundError;
+      }
+      throw err;
+    }
   });
 }
 
 async function getAccountBalance(accountId) {
   return retryHorizonRequest(async () => {
-    const response = await axios.get(`${HORIZON_URL}/accounts/${accountId}`);
-    const balances = response.data.balances || [];
-    const native = balances.find((b) => b.asset_type === 'native');
-    return native ? native.balance : '0';
+    try {
+      const response = await axios.get(`${HORIZON_URL}/accounts/${accountId}`);
+      const balances = response.data.balances || [];
+      const native = balances.find((b) => b.asset_type === 'native');
+      return native ? native.balance : '0';
+    } catch (err) {
+      // Handle 404 specifically for unfunded accounts
+      if (err.response && err.response.status === 404) {
+        const notFoundError = new Error('Account not found on Horizon. The address may not yet be funded.');
+        notFoundError.statusCode = 404;
+        notFoundError.code = 'NOT_FOUND';
+        throw notFoundError;
+      }
+      throw err;
+    }
   });
 }
 
 async function getTransactions(accountId, limit = 10) {
   return retryHorizonRequest(async () => {
-    const response = await axios.get(`${HORIZON_URL}/accounts/${accountId}/transactions`, {
-      params: { limit, order: 'desc' },
-    });
-    return response.data._embedded && response.data._embedded.records
-      ? response.data._embedded.records
-      : [];
+    try {
+      const response = await axios.get(`${HORIZON_URL}/accounts/${accountId}/transactions`, {
+        params: { limit, order: 'desc' },
+      });
+      return response.data._embedded && response.data._embedded.records
+        ? response.data._embedded.records
+        : [];
+    } catch (err) {
+      // Handle 404 specifically for unfunded accounts
+      if (err.response && err.response.status === 404) {
+        const notFoundError = new Error('Account not found on Horizon. The address may not yet be funded.');
+        notFoundError.statusCode = 404;
+        notFoundError.code = 'NOT_FOUND';
+        throw notFoundError;
+      }
+      throw err;
+    }
   });
 }
 
