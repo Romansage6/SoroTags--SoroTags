@@ -3,7 +3,23 @@ const { logger } = require('../src/logger');
 const { ApiError } = require('../src/errors');
 
 const IDEMPOTENCY_HEADER = 'X-Idempotency-Key';
+const STANDARD_IDEMPOTENCY_HEADER = 'Idempotency-Key';
 const CACHE_EXPIRATION_SECONDS = 24 * 60 * 60; // 24 hours
+
+function stableStringify(value) {
+  if (value === null || value === undefined || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableStringify(item)).join(',')}]`;
+  }
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(value[k])}`).join(',')}}`;
+}
+
+function hashPayload(body) {
+  return crypto.createHash('sha256').update(stableStringify(body ?? null)).digest('hex');
+}
 
 // Methods that create or mutate server-side state and therefore benefit from
 // idempotency protection against retries/double-clicks. Read-only methods
@@ -30,7 +46,15 @@ const idempotencyMiddleware = (redisClient) => {
       return next();
     }
 
-    const idempotencyKey = req.get(IDEMPOTENCY_HEADER);
+    const legacyKey = req.get(IDEMPOTENCY_HEADER);
+    const standardKey = req.get(STANDARD_IDEMPOTENCY_HEADER);
+    if (legacyKey && standardKey && legacyKey.trim() !== standardKey.trim()) {
+      return next(
+        new ApiError('INVALID_INPUT', 'Conflicting Idempotency-Key and X-Idempotency-Key headers')
+      );
+    }
+
+    const idempotencyKey = standardKey || legacyKey;
     if (!idempotencyKey || typeof idempotencyKey !== 'string') {
       return next();
     }
@@ -41,6 +65,8 @@ const idempotencyMiddleware = (redisClient) => {
       return next(new ApiError('INVALID_INPUT', 'Invalid or too long X-Idempotency-Key'));
     }
 
+    const requestPayloadHash = hashPayload(req.body);
+
     // Include the method and path in the cache key so identical keys on
     // different endpoints/methods do not collide.
     const cacheKey = `idempotency:${req.method}:${req.path}:${crypto.createHash('sha256').update(key).digest('hex')}`;
@@ -50,7 +76,15 @@ const idempotencyMiddleware = (redisClient) => {
       if (redisClient && redisClient.isReady) {
         const cached = await redisClient.get(cacheKey);
         if (cached) {
-          const { status, body } = JSON.parse(cached);
+          const { status, body, payloadHash } = JSON.parse(cached);
+          if (payloadHash && payloadHash !== requestPayloadHash) {
+            return next(
+              new ApiError(
+                'CONFLICT',
+                'Idempotency key was already used with a different request payload'
+              )
+            );
+          }
           res.setHeader('X-Idempotent-Replay', 'true');
           return res.status(status).json(body);
         }
@@ -61,6 +95,14 @@ const idempotencyMiddleware = (redisClient) => {
           if (Date.now() > cached.expiresAt) {
             memoryCache.delete(cacheKey);
           } else {
+            if (cached.payloadHash && cached.payloadHash !== requestPayloadHash) {
+              return next(
+                new ApiError(
+                  'CONFLICT',
+                  'Idempotency key was already used with a different request payload'
+                )
+              );
+            }
             res.setHeader('X-Idempotent-Replay', 'true');
             return res.status(cached.status).json(cached.body);
           }
@@ -79,7 +121,8 @@ const idempotencyMiddleware = (redisClient) => {
       if (res.statusCode >= 200 && res.statusCode < 300) {
         const cacheData = {
           status: res.statusCode,
-          body
+          body,
+          payloadHash: requestPayloadHash,
         };
 
         try {
