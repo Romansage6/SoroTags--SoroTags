@@ -4,6 +4,7 @@ const { v4: uuidv4 } = require('uuid');
 const { prisma } = require('../../../prismaClient');
 const { poolRun, poolAll } = require('../../db');
 const { logger } = require('../../logger');
+const { ApiError } = require('../../errors');
 const { asyncHandler } = require('../../middleware/asyncHandler');
 const { shouldFallbackToLocalRegistry } = require('../../utils');
 const { idempotencyMiddleware } = require('../../../middleware/idempotency');
@@ -269,13 +270,48 @@ router.post('/webhooks', asyncHandler(async (req, res, next) => {
 }));
 
 
+const DEFAULT_WEBHOOK_PAGE_LIMIT = 20;
+const MAX_WEBHOOK_PAGE_LIMIT = 100;
+
+const parseWebhookLimit = (raw) => {
+  if (raw === undefined || raw === null || raw === '') {
+    return DEFAULT_WEBHOOK_PAGE_LIMIT;
+  }
+  const parsed = Number.parseInt(String(raw), 10);
+  if (!Number.isFinite(parsed) || parsed < 1) {
+    throw new ApiError('INVALID_INPUT', 'Invalid limit parameter. Must be a positive integer.');
+  }
+  return Math.min(parsed, MAX_WEBHOOK_PAGE_LIMIT);
+};
+
+const resolveWebhookListOwner = async (req) => {
+  if (req.apiKey && typeof req.apiKey.ownerId === 'string' && req.apiKey.ownerId.trim()) {
+    return { username: req.apiKey.ownerId.trim() };
+  }
+  if (req.user && typeof req.user.username === 'string' && req.user.username.trim()) {
+    return { username: req.user.username.trim() };
+  }
+  return authenticateWebhookCall(req);
+};
+
 /**
  * @openapi
  * /webhooks:
  *   get:
  *     tags:
  *       - v1
- *     description: GET /webhooks
+ *     description: GET /webhooks — paginated list of webhooks for the authenticated caller
+ *     parameters:
+ *       - in: query
+ *         name: limit
+ *         schema:
+ *           type: integer
+ *           minimum: 1
+ *           maximum: 100
+ *       - in: query
+ *         name: cursor
+ *         schema:
+ *           type: string
  *     responses:
  *       200:
  *         description: Success
@@ -286,22 +322,32 @@ router.get('/webhooks', asyncHandler(async (req, res, next) => {
       return res.status(415).json({ error: 'Unsupported Media Type. Please send application/json' });
     }
 
-    const user = await authenticateWebhookCall(req);
+    const user = await resolveWebhookListOwner(req);
+    const limit = parseWebhookLimit(req.query?.limit);
+    const cursor = typeof req.query?.cursor === 'string' && req.query.cursor.trim()
+      ? req.query.cursor.trim()
+      : null;
 
     let webhooks;
     try {
-      webhooks = await prisma.webhook.findMany({
+      const findArgs = {
         where: { username: user.username },
-        orderBy: { createdAt: 'desc' },
-      });
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: limit + 1,
+      };
+      if (cursor) {
+        findArgs.cursor = { id: cursor };
+        findArgs.skip = 1;
+      }
+      webhooks = await prisma.webhook.findMany(findArgs);
     } catch (error) {
       if (!shouldFallbackToLocalRegistry(error)) throw error;
       const rows = await poolAll(
         `SELECT id, username, url, events, created_at, last_sent_at, failing_since
-         FROM webhooks WHERE username = $1 ORDER BY created_at DESC`,
+         FROM webhooks WHERE username = $1 ORDER BY created_at DESC, id DESC`,
         [user.username],
       );
-      webhooks = rows.map((r) => ({
+      let mapped = rows.map((r) => ({
         id: r.id,
         username: r.username,
         url: r.url,
@@ -310,22 +356,42 @@ router.get('/webhooks', asyncHandler(async (req, res, next) => {
         lastSentAt: r.last_sent_at,
         failingSince: r.failing_since,
       }));
+      if (cursor) {
+        const idx = mapped.findIndex((r) => r.id === cursor);
+        mapped = idx >= 0 ? mapped.slice(idx + 1) : [];
+      }
+      webhooks = mapped.slice(0, limit + 1);
     }
+
+    const hasMore = webhooks.length > limit;
+    const pageItems = hasMore ? webhooks.slice(0, limit) : webhooks;
+    const nextCursor = hasMore ? pageItems[pageItems.length - 1].id : null;
 
     return res.status(200).json({
       ok: true,
-      webhooks: webhooks.map((w) => ({
-        id: w.id,
-        url: w.url,
-        events: Array.isArray(w.events) ? w.events : normalizeWebhookEvents(w.events),
-        created_at: (w.createdAt instanceof Date ? w.createdAt : new Date(w.createdAt)).toISOString(),
-        last_sent_at: w.lastSentAt
-          ? (w.lastSentAt instanceof Date ? w.lastSentAt : new Date(w.lastSentAt)).toISOString()
-          : null,
-        failing_since: w.failingSince
-          ? (w.failingSince instanceof Date ? w.failingSince : new Date(w.failingSince)).toISOString()
-          : null,
-      })),
+      webhooks: pageItems.map((w) => {
+        const createdIso = (w.createdAt instanceof Date ? w.createdAt : new Date(w.createdAt)).toISOString();
+        return {
+          id: w.id,
+          url: w.url,
+          events: Array.isArray(w.events) ? w.events : normalizeWebhookEvents(w.events),
+          createdAt: createdIso,
+          created_at: createdIso,
+          last_sent_at: w.lastSentAt
+            ? (w.lastSentAt instanceof Date ? w.lastSentAt : new Date(w.lastSentAt)).toISOString()
+            : null,
+          failing_since: w.failingSince
+            ? (w.failingSince instanceof Date ? w.failingSince : new Date(w.failingSince)).toISOString()
+            : null,
+        };
+      }),
+      nextCursor,
+      hasMore,
+      pagination: {
+        limit,
+        nextCursor,
+        hasMore,
+      },
     });
   } catch (err) {
     if (err.statusCode) return next(err);
