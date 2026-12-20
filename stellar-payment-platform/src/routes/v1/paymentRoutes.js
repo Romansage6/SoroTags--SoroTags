@@ -8,7 +8,20 @@ const { paymentIntentSchema, bulkPaymentSchema } = require('../../schemas/paymen
 const { StrKey } = require('@stellar/stellar-sdk');
 const { logger } = require('../../logger');
 const { idempotencyMiddleware } = require('../../../middleware/idempotency');
-const { updatePaymentIntentStatus } = require('../../services/paymentIntentStateMachine');
+const {
+  updatePaymentIntentStatus,
+  cancelPaymentIntent,
+} = require('../../services/paymentIntentStateMachine');
+
+const cancelPaymentIntentParamsSchema = z.object({
+  id: z.string().trim().min(1, 'Payment intent id is required').max(128),
+});
+
+const cancelPaymentIntentBodySchema = z
+  .object({
+    reason: z.string().trim().min(1).max(500).optional(),
+  })
+  .optional();
 
 module.exports = (redisClient) => {
   const router = express.Router();
@@ -74,6 +87,56 @@ module.exports = (redisClient) => {
     return next(dbErr);
   }
 }));
+
+  const cancelHandler = asyncHandler(async (req, res) => {
+    const { id } = req.params;
+    const reason = req.body && typeof req.body === 'object' ? req.body.reason : undefined;
+    const cancelled = await cancelPaymentIntent(prisma, { id, reason });
+    return res.status(200).json({
+      ok: true,
+      data: cancelled,
+    });
+  });
+
+  /**
+   * @openapi
+   * /payments/{id}/cancel:
+   *   post:
+   *     tags:
+   *       - v1
+   *     summary: Cancel an eligible pending payment intent
+   *     description: Transitions a PENDING payment intent to CANCELLED atomically. Returns 404 if not found or 409 if the intent is no longer cancellable.
+   *     parameters:
+   *       - in: path
+   *         name: id
+   *         required: true
+   *         schema:
+   *           type: string
+   *     responses:
+   *       200:
+   *         description: Payment intent cancelled
+   *       404:
+   *         description: Payment intent not found
+   *       409:
+   *         description: Payment intent is not in a cancellable status
+   */
+  router.post(
+    '/payments/:id/cancel',
+    validateSchema({
+      params: cancelPaymentIntentParamsSchema,
+      body: cancelPaymentIntentBodySchema,
+    }),
+    cancelHandler,
+  );
+
+  router.post(
+    '/payment-intents/:id/cancel',
+    validateSchema({
+      params: cancelPaymentIntentParamsSchema,
+      body: cancelPaymentIntentBodySchema,
+    }),
+    cancelHandler,
+  );
 
   return router;
 };
