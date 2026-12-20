@@ -11,6 +11,8 @@
  * a tripped breaker from a normal Horizon error (e.g. 404).
  */
 
+const http = require('node:http');
+const https = require('node:https');
 const { Horizon } = require('@stellar/stellar-sdk');
 const CircuitBreaker = require('opossum');
 const { logger } = require('../logger');
@@ -23,11 +25,82 @@ const HORIZON_BASE = process.env.HORIZON_BASE || 'https://horizon-testnet.stella
 const BREAKER_THRESHOLD = parseInt(process.env.CB_THRESHOLD, 10) || 5;
 const BREAKER_TIMEOUT = parseInt(process.env.CB_TIMEOUT_MS, 10) || 10000;
 const BREAKER_RESET_TIMEOUT = parseInt(process.env.CB_RESET_TIMEOUT_MS, 10) || 30000;
+const HORIZON_KEEP_ALIVE = process.env.HORIZON_KEEP_ALIVE !== 'false';
+const parsedMaxSockets = parseInt(process.env.HORIZON_MAX_SOCKETS, 10);
+const HORIZON_MAX_SOCKETS =
+  Number.isFinite(parsedMaxSockets) && parsedMaxSockets > 0 ? parsedMaxSockets : 20;
 
 // ---------------------------------------------------------------------------
-// Horizon Server Instance
+// Shared Keep-Alive HTTP/HTTPS Connection Pool Agents
 // ---------------------------------------------------------------------------
-const horizon = new Horizon.Server(HORIZON_BASE);
+function createHorizonHttpAgents({
+  keepAlive = HORIZON_KEEP_ALIVE,
+  maxSockets = HORIZON_MAX_SOCKETS,
+} = {}) {
+  const agentOptions = {
+    keepAlive,
+    maxSockets,
+    keepAliveMsecs: 30000,
+  };
+  return {
+    keepAlive,
+    maxSockets,
+    httpAgent: new http.Agent(agentOptions),
+    httpsAgent: new https.Agent(agentOptions),
+  };
+}
+
+const horizonAgents = createHorizonHttpAgents();
+const horizonHttpAgent = horizonAgents.httpAgent;
+const horizonHttpsAgent = horizonAgents.httpsAgent;
+
+logger.info(
+  `Horizon HTTP agent: keepAlive=${horizonAgents.keepAlive} maxSockets=${horizonAgents.maxSockets}`,
+);
+
+// ---------------------------------------------------------------------------
+// Horizon Server Instance (with shared pooled agents)
+// ---------------------------------------------------------------------------
+const horizon = new Horizon.Server(HORIZON_BASE, {
+  httpAgent: horizonHttpAgent,
+  httpsAgent: horizonHttpsAgent,
+});
+
+if (horizon && horizon.httpClient && horizon.httpClient.defaults) {
+  horizon.httpClient.defaults.httpAgent = horizonHttpAgent;
+  horizon.httpClient.defaults.httpsAgent = horizonHttpsAgent;
+  horizon.httpClient.defaults.fetchOptions = {
+    ...(horizon.httpClient.defaults.fetchOptions || {}),
+    agent: HORIZON_BASE.startsWith('http://') ? horizonHttpAgent : horizonHttpsAgent,
+  };
+  horizon.httpClient.defaults.headers = {
+    ...(horizon.httpClient.defaults.headers || {}),
+    Connection: horizonAgents.keepAlive ? 'keep-alive' : 'close',
+  };
+}
+
+function getHorizonPoolStats() {
+  const countBuckets = (buckets) =>
+    Object.values(buckets || {}).reduce(
+      (sum, list) => sum + (Array.isArray(list) ? list.length : 0),
+      0,
+    );
+
+  return {
+    keepAlive: horizonAgents.keepAlive,
+    maxSockets: horizonAgents.maxSockets,
+    http: {
+      activeSockets: countBuckets(horizonHttpAgent.sockets),
+      freeSockets: countBuckets(horizonHttpAgent.freeSockets),
+      queuedRequests: countBuckets(horizonHttpAgent.requests),
+    },
+    https: {
+      activeSockets: countBuckets(horizonHttpsAgent.sockets),
+      freeSockets: countBuckets(horizonHttpsAgent.freeSockets),
+      queuedRequests: countBuckets(horizonHttpsAgent.requests),
+    },
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Circuit Breaker Defaults
@@ -165,8 +238,16 @@ module.exports = {
   // Horizon server instance (use directly for SSE streaming, etc.)
   horizon,
 
+  // Shared connection-pooling HTTP/HTTPS agents
+  horizonHttpAgent,
+  horizonHttpsAgent,
+  createHorizonHttpAgents,
+  getHorizonPoolStats,
+
   // Configuration (useful for tests / introspection)
   HORIZON_BASE,
+  HORIZON_KEEP_ALIVE,
+  HORIZON_MAX_SOCKETS,
   BREAKER_THRESHOLD,
   BREAKER_TIMEOUT,
   BREAKER_RESET_TIMEOUT,
