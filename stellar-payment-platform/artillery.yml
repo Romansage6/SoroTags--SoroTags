@@ -23,3 +23,12 @@ scenarios:
           url: "/transactions/export"
           headers:
             x-api-key: "{{ $processEnvironment.ADMIN_API_KEY }}"
+
+  - name: "Horizon keep-alive socket reuse scenario"
+    flow:
+      - loop:
+          - get:
+              url: "/v1/history/{{ $processEnvironment.TEST_STELLAR_ADDRESS || 'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7' }}?limit=5"
+              headers:
+                Connection: "keep-alive"
+        count: 5
