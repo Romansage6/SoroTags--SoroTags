@@ -1042,6 +1042,88 @@ app.all("/register", (req, res, next) =>
 
 /**
  * @openapi
+ * /aliases/{username}/primary:
+ *   post:
+ *     tags:
+ *       - v1
+ *     summary: Promote an existing alias to be the primary username for its address
+ *     description: >
+ *       Requires authentication. Only the owner of the alias may promote it.
+ *       Promoting an alias that is already primary is a no-op success.
+ *     parameters:
+ *       - in: path
+ *         name: username
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: The alias is now the primary username for its address
+ *       401:
+ *         description: Authentication required
+ *       403:
+ *         description: Caller does not own this alias
+ *       404:
+ *         description: Alias not found
+ */
+app.post(
+  "/aliases/:username/primary",
+  requireAuth,
+  asyncHandler(async (req, res, next) => {
+    const username = String(req.params.username || "").toLowerCase();
+    const callerAddress = req.user && (req.user.address || req.user.publicKey);
+
+    if (!callerAddress) {
+      return next(new ApiError("UNAUTHORIZED"));
+    }
+
+    const alias = await prisma.user.findFirst({
+      where: { username, deletedAt: null },
+    });
+
+    if (!alias) {
+      return next(new ApiError("NOT_FOUND", "Alias not found"));
+    }
+
+    if (alias.address !== callerAddress) {
+      return next(
+        new ApiError("FORBIDDEN", "Only the alias owner can promote it"),
+      );
+    }
+
+    if (alias.isPrimary) {
+      return res.json({
+        ok: true,
+        username: alias.username,
+        address: alias.address,
+        is_primary: true,
+      });
+    }
+
+    // Demote the current primary and promote this alias atomically so a
+    // failure can never leave the address with zero or two primaries.
+    await prisma.$transaction([
+      prisma.user.updateMany({
+        where: { address: alias.address, deletedAt: null, isPrimary: true },
+        data: { isPrimary: false },
+      }),
+      prisma.user.update({
+        where: { username: alias.username },
+        data: { isPrimary: true },
+      }),
+    ]);
+
+    return res.json({
+      ok: true,
+      username: alias.username,
+      address: alias.address,
+      is_primary: true,
+    });
+  }),
+);
+
+/**
+ * @openapi
  * /lookup:
  *   get:
  *     tags:
