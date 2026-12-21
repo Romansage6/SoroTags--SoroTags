@@ -11,6 +11,7 @@ import MobileNav from './MobileNav';
 import RecentAddresses from '../components/RecentAddresses';
 import { useRecentAddresses } from '../useRecentAddresses';
 import { useSubmitLock } from '../hooks/useSubmitLock';
+import PaymentReviewStep from '../components/PaymentReviewStep';
 import {
   API_BASE,
   NAV_STORAGE_KEY,
@@ -102,6 +103,7 @@ function Dashboard({
   // Initialize latency tracker for real-time API monitoring
   const latencyTracker = useLatencyTracker(API_BASE);
   const submitLock = useSubmitLock();
+  const [reviewOpen, setReviewOpen] = useState(false);
 
   // Derived state: recompute only when the wallet key changes.
   const walletLabel = useMemo(
@@ -399,7 +401,7 @@ function Dashboard({
       );
       return;
     }
-    submitLock.run(handleLookup);
+    setReviewOpen(true);
   };
 
   return (
@@ -535,6 +537,7 @@ function Dashboard({
           )}
         </div>
       </form>
+      {reviewOpen && <PaymentReviewStep recipient={nameTag} amount={amount} onCancel={() => setReviewOpen(false)} onConfirm={() => { setReviewOpen(false); submitLock.run(handleLookup); }} />}
 
       <section className="receive-panel">
         <h2>Receive</h2>
