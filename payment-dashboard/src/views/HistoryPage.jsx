@@ -3,6 +3,11 @@ import NetworkBadge from '../NetworkBadge';
 import ScrollToTop from '../ScrollToTop';
 import LoadingSpinner from '../LoadingSpinner';
 import MobileNav from './MobileNav';
+import TimezoneSelect from '../components/TimezoneSelect';
+import '../components/TransactionDetailsResponsive.css';
+import LocaleSelect from '../components/LocaleSelect';
+import { formatAmountText, useLocalePreference } from '../utils/localeFormat';
+import { formatTimestamp, useTimezonePreference } from '../utils/timezoneFormat';
 import { NAV_STORAGE_KEY, formatShortAddress, useNavState, useWalletMenu } from './shared';
 
 /**
@@ -80,6 +85,8 @@ function HistoryPage({
   const [isNavOpen, setIsNavOpen] = useNavState();
   const [isConnecting, setIsConnecting] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [timeZone] = useTimezonePreference();
+  const [locale] = useLocalePreference();
   const [historyError, setHistoryError] = useState("");
   /** @type {[HistoryEntry[], (value: HistoryEntry[] | ((prev: HistoryEntry[]) => HistoryEntry[])) => void]} */
   const [history, setHistory] = useState([]);
@@ -452,6 +459,15 @@ function HistoryPage({
             !isLoading &&
             !historyError &&
             history.length > 0 && (
+              <>
+                <LocaleSelect />
+                <TimezoneSelect />
+              </>
+            )}
+          {userPublicKey &&
+            !isLoading &&
+            !historyError &&
+            history.length > 0 && (
               <table className="history-table">
                 <thead>
                   <tr>
@@ -468,7 +484,7 @@ function HistoryPage({
                       <tr>
                         <td>{formatShortAddress(entry.counterparty)}</td>
                         <td>{entry.direction}</td>
-                        <td>{entry.amount}</td>
+                        <td>{formatAmountText(entry.amount, locale)}</td>
                         <td>{entry.status}</td>
                         <td>
                           <button
@@ -500,7 +516,7 @@ function HistoryPage({
                               </div>
                               <div>
                                 <strong>Time:</strong>{" "}
-                                {new Date(entry.createdAt).toLocaleString()}
+                                {formatTimestamp(entry.createdAt, timeZone, locale)}
                               </div>
                               <div>
                                 <strong>Hash:</strong>{" "}

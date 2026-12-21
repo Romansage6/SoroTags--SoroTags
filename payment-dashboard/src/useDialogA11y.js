@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { restoreFocus } from './hooks/useRestoreFocus';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -75,9 +76,7 @@ export function useDialogA11y(onClose) {
     document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
-      if (previouslyFocused instanceof HTMLElement && previouslyFocused.isConnected) {
-        previouslyFocused.focus();
-      }
+      restoreFocus(previouslyFocused);
     };
   }, []);
 
