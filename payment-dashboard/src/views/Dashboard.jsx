@@ -12,6 +12,7 @@ import RecentAddresses from '../components/RecentAddresses';
 import { useRecentAddresses } from '../useRecentAddresses';
 import { useSubmitLock } from '../hooks/useSubmitLock';
 import PaymentReviewStep from '../components/PaymentReviewStep';
+import FirstRunGuide from '../components/FirstRunGuide';
 import {
   API_BASE,
   NAV_STORAGE_KEY,
@@ -479,6 +480,7 @@ function Dashboard({
       {/* Tab order follows DOM order (recipient, amount, send); positive
           tabIndex values are avoided because they override the natural order
           and are reported by axe. */}
+      <FirstRunGuide />
       <form
         className="payment-form"
         aria-label="Send payment"
