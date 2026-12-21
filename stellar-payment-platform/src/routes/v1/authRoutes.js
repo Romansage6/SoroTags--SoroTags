@@ -1,15 +1,32 @@
 const express = require('express');
 const xss = require('xss');
+const { z } = require('zod');
 const { validateSchema } = require('../../middleware/validateSchema');
 const { ApiError } = require('../../errors');
 const { requireJson } = require('../../middleware/requireJson');
 const { verifyEmailBodySchema, verifyEmailConfirmBodySchema } = require('../../schemas');
 const { asyncHandler } = require('../../middleware/asyncHandler');
 const { signToken } = require('../../utils/jwt');
+const {
+  createChallengeStore,
+  issueWalletChallenge,
+  verifyWalletChallenge,
+} = require('../../services/walletAuthService');
+
+const walletChallengeBodySchema = z.object({
+  address: z.string().trim().min(1, 'Stellar wallet address is required').max(128),
+});
+
+const walletVerifyBodySchema = z.object({
+  address: z.string().trim().min(1).max(128),
+  nonce: z.string().trim().min(16).max(128),
+  signature: z.string().trim().min(1).max(512),
+});
 
 module.exports = (redisClient) => {
   const router = express.Router();
   const { logger } = require('../../logger');
+  const walletChallengeStore = createChallengeStore(redisClient);
 
   const makeKey = (email) => `email_verification:${email.toLowerCase()}`;
 
@@ -103,6 +120,58 @@ router.post('/verify-email/confirm', requireRedis, requireJson, validateSchema({
       return next(err);
     }
   }));
+
+  /**
+   * @openapi
+   * /wallet/challenge:
+   *   post:
+   *     tags:
+   *       - v1
+   *     summary: Issue a wallet-signature authentication challenge
+   *     responses:
+   *       200:
+   *         description: Challenge issued
+   */
+  router.post(
+    '/wallet/challenge',
+    requireJson,
+    validateSchema({ body: walletChallengeBodySchema }),
+    asyncHandler(async (req, res) => {
+      const challenge = await issueWalletChallenge({
+        address: req.body.address,
+        store: walletChallengeStore,
+      });
+      return res.status(200).json({ ok: true, data: challenge });
+    }),
+  );
+
+  /**
+   * @openapi
+   * /wallet/verify:
+   *   post:
+   *     tags:
+   *       - v1
+   *     summary: Verify a signed wallet challenge and issue a session token
+   *     responses:
+   *       200:
+   *         description: Wallet authenticated
+   *       401:
+   *         description: Invalid signature or expired challenge
+   */
+  router.post(
+    '/wallet/verify',
+    requireJson,
+    validateSchema({ body: walletVerifyBodySchema }),
+    asyncHandler(async (req, res) => {
+      const result = await verifyWalletChallenge({
+        address: req.body.address,
+        nonce: req.body.nonce,
+        signature: req.body.signature,
+        store: walletChallengeStore,
+      });
+      return res.status(200).json({ ok: true, ...result });
+    }),
+  );
 
   return router;
 };
