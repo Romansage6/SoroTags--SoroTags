@@ -16,6 +16,27 @@ const VALID_TRANSITIONS = Object.freeze({
 });
 
 const ALL_STATUSES = Object.freeze(Object.keys(VALID_TRANSITIONS));
+const CANCELLABLE_STATUSES = Object.freeze(['PENDING']);
+
+/**
+ * Normalizes a payment intent status string to uppercase for transition checks.
+ *
+ * @param {string} status
+ * @returns {string}
+ */
+function normalizeStatus(status) {
+  return typeof status === 'string' ? status.trim().toUpperCase() : '';
+}
+
+/**
+ * Returns true if a payment intent in `status` is eligible to be cancelled.
+ *
+ * @param {string} status
+ * @returns {boolean}
+ */
+function isCancellableStatus(status) {
+  return CANCELLABLE_STATUSES.includes(normalizeStatus(status));
+}
 
 /**
  * Returns true if transitioning from `from` to `to` is allowed.
@@ -153,12 +174,78 @@ async function updatePaymentIntentStatusTx(prisma, { id, to, data = {} }) {
   });
 }
 
+/**
+ * Atomically cancels an eligible (PENDING) payment intent.
+ *
+ * Uses a guarded conditional `updateMany` inside a transaction so concurrent
+ * processing or duplicate cancellation attempts cannot produce partial or
+ * duplicate financial transitions.
+ *
+ * @param {object} prisma - Prisma client
+ * @param {object} params
+ * @param {string} params.id - Payment intent id
+ * @param {string} [params.reason] - Optional human-readable cancellation reason
+ * @returns {Promise<object>} The cancelled payment intent record
+ */
+async function cancelPaymentIntent(prisma, { id, reason } = {}) {
+  return prisma.$transaction(async (tx) => {
+    const current = await tx.paymentIntent.findUnique({
+      where: { id },
+      select: { id: true, status: true, metadata: true },
+    });
+
+    if (!current) {
+      throw new ApiError('NOT_FOUND', `Payment intent ${id} not found`);
+    }
+
+    const normalizedCurrent = normalizeStatus(current.status);
+    if (!isCancellableStatus(normalizedCurrent)) {
+      throw new ApiError(
+        'CONFLICT',
+        `Payment intent ${id} in status ${current.status} cannot be cancelled`
+      );
+    }
+
+    const nextMetadata =
+      reason !== undefined
+        ? {
+            ...(current.metadata && typeof current.metadata === 'object' && !Array.isArray(current.metadata)
+              ? current.metadata
+              : {}),
+            cancellationReason: reason,
+            cancelledAt: new Date().toISOString(),
+          }
+        : current.metadata;
+
+    const result = await tx.paymentIntent.updateMany({
+      where: buildGuardedWhere(id, current.status),
+      data: {
+        status: 'CANCELLED',
+        ...(reason !== undefined ? { metadata: nextMetadata } : {}),
+      },
+    });
+
+    if (!result || result.count === 0) {
+      throw new ApiError(
+        'CONFLICT',
+        `Payment intent ${id} was modified concurrently; cancellation rejected`
+      );
+    }
+
+    return tx.paymentIntent.findUnique({ where: { id } });
+  });
+}
+
 module.exports = {
   VALID_TRANSITIONS,
   ALL_STATUSES,
+  CANCELLABLE_STATUSES,
+  normalizeStatus,
+  isCancellableStatus,
   isValidTransition,
   assertValidTransition,
   buildGuardedWhere,
   updatePaymentIntentStatus,
   updatePaymentIntentStatusTx,
+  cancelPaymentIntent,
 };
