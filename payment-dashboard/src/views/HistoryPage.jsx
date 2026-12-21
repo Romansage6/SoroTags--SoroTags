@@ -4,6 +4,7 @@ import ScrollToTop from '../ScrollToTop';
 import LoadingSpinner from '../LoadingSpinner';
 import MobileNav from './MobileNav';
 import TimezoneSelect from '../components/TimezoneSelect';
+import '../components/TransactionDetailsResponsive.css';
 import LocaleSelect from '../components/LocaleSelect';
 import { formatAmountText, useLocalePreference } from '../utils/localeFormat';
 import { formatTimestamp, useTimezonePreference } from '../utils/timezoneFormat';

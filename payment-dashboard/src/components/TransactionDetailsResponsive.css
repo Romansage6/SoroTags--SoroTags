@@ -1,0 +1,35 @@
+/* Narrow-screen layout for the expanded transaction details row. */
+.details-panel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.details-panel .details-link {
+  display: inline-block;
+  min-height: 44px;
+  line-height: 44px;
+}
+
+@media (max-width: 600px) {
+  .details-row td {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0 0 12px;
+  }
+
+  .details-panel {
+    grid-template-columns: minmax(0, 1fr);
+    font-size: 14px;
+    padding: 12px;
+  }
+
+  .details-panel > div {
+    word-break: break-all;
+  }
+
+  .details-button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
