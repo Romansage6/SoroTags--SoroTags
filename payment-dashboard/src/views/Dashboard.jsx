@@ -10,6 +10,7 @@ import ScrollToTop from '../ScrollToTop';
 import MobileNav from './MobileNav';
 import RecentAddresses from '../components/RecentAddresses';
 import { useRecentAddresses } from '../useRecentAddresses';
+import { useSubmitLock } from '../hooks/useSubmitLock';
 import {
   API_BASE,
   NAV_STORAGE_KEY,
@@ -100,6 +101,7 @@ function Dashboard({
 
   // Initialize latency tracker for real-time API monitoring
   const latencyTracker = useLatencyTracker(API_BASE);
+  const submitLock = useSubmitLock();
 
   // Derived state: recompute only when the wallet key changes.
   const walletLabel = useMemo(
@@ -397,7 +399,7 @@ function Dashboard({
       );
       return;
     }
-    handleLookup();
+    submitLock.run(handleLookup);
   };
 
   return (
