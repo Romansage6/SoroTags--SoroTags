@@ -95,6 +95,7 @@ function HistoryPage({
   const [refreshIndex, setRefreshIndex] = useState(0);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
+  const hf = useHistoryFilters(history);
   const {
     menuRef,
     isOpen: isWalletMenuOpen,
@@ -444,6 +445,7 @@ function HistoryPage({
               <LoadingSpinner label="Loading transactions..." />
             </div>
           )}
+          {userPublicKey && !isLoading && !historyError && history.length > 0 && <HistoryToolbar hf={hf} />}
           {userPublicKey && historyError && (
             <div className="wallet-status">{historyError}</div>
           )}
@@ -479,7 +481,7 @@ function HistoryPage({
                   </tr>
                 </thead>
                 <tbody>
-                  {history.map((entry) => (
+                  {hf.rows.map((entry) => (
                     <Fragment key={entry.id}>
                       <tr>
                         <td>{formatShortAddress(entry.counterparty)}</td>
@@ -581,5 +583,7 @@ function HistoryPage({
     </div>
   );
 }
+import HistoryToolbar from '../components/HistoryToolbar';
+import { useHistoryFilters } from '../utils/historyFilters';
 
 export default HistoryPage;

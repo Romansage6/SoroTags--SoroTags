@@ -1,0 +1,4 @@
+.history-toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 12px 0; }
+.history-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.history-filters label { display: flex; flex-direction: column; font-size: 0.85rem; gap: 4px; }
+.history-empty { padding: 16px; text-align: center; }
