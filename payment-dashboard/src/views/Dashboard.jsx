@@ -9,6 +9,8 @@ import { useDebounce } from '../useDebounce';
 import ScrollToTop from '../ScrollToTop';
 import MobileNav from './MobileNav';
 import RecentAddresses from '../components/RecentAddresses';
+import WalletChangeConfirmDialog from '../components/WalletChangeConfirmDialog';
+import { useWalletChangeGuard } from '../useWalletChangeGuard';
 import { useRecentAddresses } from '../useRecentAddresses';
 import {
   API_BASE,
@@ -284,12 +286,15 @@ function Dashboard({
     searchRecipient();
   }, [debouncedNameTag, userPublicKey]);
 
+  const walletGuard = useWalletChangeGuard({ hasDraft: Boolean(nameTag.trim() || amount) });
+
   const handleConnect = async () => {
     // Close the menu and park focus on its trigger first, so the wallet
     // dialog returns focus there when it closes.
     setIsWalletMenuOpen(false);
     walletMenuTriggerRef.current?.focus();
-    const result = await onConnectWallet();
+    const result = (await walletGuard.request('connect', onConnectWallet)) || { ok: true, held: true };
+    if (result.held) return;
     if (!result.ok) {
       displayMessage(
         result.error || "Wallet connection failed.",
@@ -402,6 +407,9 @@ function Dashboard({
 
   return (
     <div className="dashboard">
+      {walletGuard.pending && (
+        <WalletChangeConfirmDialog kind={walletGuard.pending} onConfirm={walletGuard.confirm} onCancel={walletGuard.cancel} />
+      )}
       <MobileNav
         isOpen={isNavOpen}
         onClose={closeNav}
@@ -428,7 +436,7 @@ function Dashboard({
           {isWalletMenuOpen && (
             <div id="wallet-menu-dropdown" className="wallet-menu-dropdown">
               {isWalletConnected ? (
-                <button type="button" onClick={onDisconnectWallet}>
+                <button type="button" onClick={() => walletGuard.request('disconnect', onDisconnectWallet)}>
                   Disconnect
                 </button>
               ) : (

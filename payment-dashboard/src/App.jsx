@@ -5,6 +5,7 @@ import logger from "./logger";
 import LoadingSpinner from './components/LoadingSpinner';
 import Dialog from './components/Dialog';
 import WalletModal from './components/WalletModal';
+import OfflineBanner from './components/OfflineBanner';
 import { HORIZON_BASE, API_BASE, walletKit } from './views/shared';
 
 const Dashboard = lazy(() => import('./views/Dashboard.jsx'));
@@ -597,6 +598,7 @@ const [activeView, setActiveView] = useState('dashboard')
           onRegistrationStateChange={handleRegistrationStateChange}
         />
       </Suspense>
+      <OfflineBanner onRecover={loadBalance} />
       <Toaster position="bottom-right" />
       {dialogs}
     </>
