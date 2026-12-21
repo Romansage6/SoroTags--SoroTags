@@ -1,10 +1,17 @@
 'use strict';
 
-const NodeCache = require('node-cache');
+const {
+  BoundedLRUCache,
+  FEDERATION_CACHE_MAX,
+  resolveFederationCacheMax,
+} = require('./cache/federationCache');
 
 const FEDERATION_TTL = 300; // 5 minutes
 
-const cache = new NodeCache({ stdTTL: 600, checkperiod: 120 });
+const cache = new BoundedLRUCache({
+  max: resolveFederationCacheMax(),
+  stdTTL: 600,
+});
 
 async function lookupCached(key, fetchFn) {
   const cached = cache.get(key);
@@ -67,4 +74,6 @@ module.exports = {
   federationLookupCached,
   invalidateFederationCache,
   FEDERATION_TTL,
+  FEDERATION_CACHE_MAX,
+  resolveFederationCacheMax,
 };
