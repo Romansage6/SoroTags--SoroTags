@@ -16,6 +16,7 @@ jest.mock('../prismaClient', () => ({
     user: {
       findUnique: jest.fn(),
       update: jest.fn(),
+      updateMany: jest.fn(),
     },
   },
 }));
@@ -43,6 +44,13 @@ describe('transferAccount', () => {
       address: 'GAPUQZH3WZUXHEMUGZN5ZYU4D4GHCFEMOGUINU6MF345GBD2QXNYYIEQ',
     });
     prisma.user.update.mockResolvedValue({ username: 'alice', address: VALID_NEW_ADDRESS });
+    prisma.user.updateMany.mockResolvedValue({ count: 1 });
+    prisma.user.findUnique
+      .mockResolvedValueOnce({
+        username: 'alice',
+        address: 'GAPUQZH3WZUXHEMUGZN5ZYU4D4GHCFEMOGUINU6MF345GBD2QXNYYIEQ',
+      })
+      .mockResolvedValue({ username: 'alice', address: VALID_NEW_ADDRESS });
   });
 
   it('transfers a username to a new verified address', async () => {
@@ -55,11 +63,31 @@ describe('transferAccount', () => {
     );
 
     expect(updated.address).toBe(VALID_NEW_ADDRESS);
-    expect(prisma.user.update).toHaveBeenCalledWith({
-      where: { username: 'alice' },
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
+      where: {
+        username: 'alice',
+        address: 'GAPUQZH3WZUXHEMUGZN5ZYU4D4GHCFEMOGUINU6MF345GBD2QXNYYIEQ',
+      },
       data: { address: VALID_NEW_ADDRESS },
     });
     expect(verifyMultiSignerThreshold).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects a concurrent transfer with 409 and does not overwrite', async () => {
+    prisma.user.updateMany.mockResolvedValue({ count: 0 });
+
+    await expect(
+      transferAccount(
+        'alice',
+        'GAPUQZH3WZUXHEMUGZN5ZYU4D4GHCFEMOGUINU6MF345GBD2QXNYYIEQ',
+        VALID_NEW_ADDRESS,
+        'sig-old',
+        'sig-new',
+      ),
+    ).rejects.toMatchObject({
+      message: 'Old address does not match current record',
+      statusCode: 409,
+    });
   });
 
   it('rejects a missing username', async () => {
