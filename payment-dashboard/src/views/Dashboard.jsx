@@ -12,6 +12,9 @@ import RecentAddresses from '../components/RecentAddresses';
 import WalletChangeConfirmDialog from '../components/WalletChangeConfirmDialog';
 import { useWalletChangeGuard } from '../useWalletChangeGuard';
 import { useRecentAddresses } from '../useRecentAddresses';
+import { useSubmitLock } from '../hooks/useSubmitLock';
+import PaymentReviewStep from '../components/PaymentReviewStep';
+import FirstRunGuide from '../components/FirstRunGuide';
 import {
   API_BASE,
   NAV_STORAGE_KEY,
@@ -102,6 +105,8 @@ function Dashboard({
 
   // Initialize latency tracker for real-time API monitoring
   const latencyTracker = useLatencyTracker(API_BASE);
+  const submitLock = useSubmitLock();
+  const [reviewOpen, setReviewOpen] = useState(false);
 
   // Derived state: recompute only when the wallet key changes.
   const walletLabel = useMemo(
@@ -402,7 +407,7 @@ function Dashboard({
       );
       return;
     }
-    handleLookup();
+    setReviewOpen(true);
   };
 
   return (
@@ -483,6 +488,7 @@ function Dashboard({
       {/* Tab order follows DOM order (recipient, amount, send); positive
           tabIndex values are avoided because they override the natural order
           and are reported by axe. */}
+      <FirstRunGuide />
       <form
         className="payment-form"
         aria-label="Send payment"
@@ -541,6 +547,7 @@ function Dashboard({
           )}
         </div>
       </form>
+      {reviewOpen && <PaymentReviewStep recipient={nameTag} amount={amount} onCancel={() => setReviewOpen(false)} onConfirm={() => { setReviewOpen(false); submitLock.run(handleLookup); }} />}
 
       <section className="receive-panel">
         <h2>Receive</h2>

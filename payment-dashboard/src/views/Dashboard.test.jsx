@@ -143,6 +143,7 @@ describe('Dashboard – signing-failure path', () => {
       target: { value: '10' },
     });
     fireEvent.click(screen.getByRole('button', { name: /send payment/i }));
+    fireEvent.click(screen.getByRole('button', { name: /confirm and authorize/i }));
 
     await waitFor(() =>
       expect(screen.queryByText(SIGNING_CANCELLED_MSG)).not.toBeNull(),
@@ -164,6 +165,7 @@ describe('Dashboard – signing-failure path', () => {
       target: { value: '5' },
     });
     fireEvent.click(screen.getByRole('button', { name: /send payment/i }));
+    fireEvent.click(screen.getByRole('button', { name: /confirm and authorize/i }));
 
     await waitFor(() =>
       expect(screen.queryByText(SIGNING_CANCELLED_MSG)).not.toBeNull(),
@@ -185,6 +187,7 @@ describe('Dashboard – signing-failure path', () => {
       target: { value: '10' },
     });
     fireEvent.click(screen.getByRole('button', { name: /send payment/i }));
+    fireEvent.click(screen.getByRole('button', { name: /confirm and authorize/i }));
 
     await waitFor(() => expect(mockToastError).toHaveBeenCalled());
 
@@ -204,6 +207,7 @@ describe('Dashboard – signing-failure path', () => {
     fireEvent.change(recipientInput, { target: { value: 'alice*localhost' } });
     fireEvent.change(amountInput, { target: { value: '10' } });
     fireEvent.click(screen.getByRole('button', { name: /send payment/i }));
+    fireEvent.click(screen.getByRole('button', { name: /confirm and authorize/i }));
 
     // Wait for error to confirm the async chain is done
     await waitFor(() =>
@@ -228,6 +232,7 @@ describe('Dashboard – signing-failure path', () => {
       target: { value: '10' },
     });
     fireEvent.click(screen.getByRole('button', { name: /send payment/i }));
+    fireEvent.click(screen.getByRole('button', { name: /confirm and authorize/i }));
 
     await waitFor(() => expect(mockToastError).toHaveBeenCalled());
 
