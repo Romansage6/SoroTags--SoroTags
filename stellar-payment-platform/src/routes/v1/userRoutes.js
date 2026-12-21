@@ -8,7 +8,7 @@ const {
 } = require("../../multisigner-verifier");
 const { poolGet, poolRun, poolAll, etagCache } = require("../../db");
 const { logger } = require("../../logger");
-const { transferAccount } = require("../../services/registrationService");
+const { transferAccount, removeOwnedAlias } = require("../../services/registrationService");
 const { lookupCached, invalidateFederationCache } = require("../../cache");
 const federationCache = require("../../federationCache");
 const {
@@ -802,5 +802,55 @@ router.get(
     }
   }),
 );
+
+const removeAliasHandler = asyncHandler(async (req, res) => {
+  const { username } = req.params;
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const signature = body.signature ?? req.get("X-Signature");
+  const signerAddress = body.signerAddress ?? body.signer_address ?? req.get("X-Signer-Address");
+
+  const removed = await removeOwnedAlias({
+    username,
+    signature,
+    signerAddress,
+    req,
+  });
+
+  if (typeof invalidateFederationCache === "function") {
+    invalidateFederationCache(removed.username, removed.address);
+  }
+  if (federationCache && typeof federationCache.invalidate === "function") {
+    federationCache.invalidate(removed.username);
+  }
+
+  return res.status(200).json({
+    ok: true,
+    username: removed.username,
+    address: removed.address,
+    is_primary: false,
+    removed: true,
+  });
+});
+
+/**
+ * @openapi
+ * /aliases/{username}:
+ *   delete:
+ *     tags:
+ *       - v1
+ *     summary: Remove one owned non-primary alias
+ *     description: Verifies wallet/multi-sig ownership and soft-deletes a non-primary alias for the account. Refuses to delete the primary username (409).
+ *     responses:
+ *       200:
+ *         description: Alias removed
+ *       401:
+ *         description: Signature verification failed
+ *       404:
+ *         description: Alias not found
+ *       409:
+ *         description: Primary username cannot be removed as an alias
+ */
+router.delete("/aliases/:username", removeAliasHandler);
+router.delete("/users/:username/alias", removeAliasHandler);
 
 module.exports = router;

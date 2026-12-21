@@ -3,6 +3,9 @@ const { prisma, withTransaction } = require('../../prismaClient');
 const { verifyMultiSignerThreshold } = require('../multisigner-verifier');
 const { logger } = require('../logger');
 const { recordActivity, ACTIVITY_ACTIONS } = require('./activityService');
+const { authenticateUsernameOwner } = require('./ownershipService');
+const { normalizeNameTag } = require('../utils');
+const { ApiError } = require('../errors');
 
 async function transferAccount(username, oldAddress, newAddress, oldSignature, newSignature) {
   if (!username) {
@@ -135,7 +138,78 @@ async function removeAlias(username, req) {
   return { username, address: existing.address, isPrimary: existing.isPrimary };
 }
 
+/**
+ * Authenticates ownership of an alias and soft-deletes it, refusing to remove
+ * the address's primary username so reverse-federation resolution stays intact.
+ *
+ * @param {object} params
+ * @param {string} params.username
+ * @param {string|string[]} params.signature
+ * @param {string} [params.signerAddress]
+ * @param {object} [params.req]
+ * @returns {Promise<{username: string, address: string, isPrimary: false, removed: true}>}
+ */
+async function removeOwnedAlias({ username, signature, signerAddress, req }) {
+  if (!username || typeof username !== 'string' || !username.trim()) {
+    throw new ApiError('INVALID_INPUT', 'Username is required');
+  }
+  const normalizedUsername = normalizeNameTag(username).toLowerCase();
+
+  await authenticateUsernameOwner({
+    username: normalizedUsername,
+    signature,
+    signerAddress,
+    operation: 'remove_alias',
+  });
+
+  const existing = await prisma.user.findFirst({
+    where: { username: normalizedUsername, deletedAt: null },
+  });
+
+  if (!existing) {
+    throw new ApiError('NOT_FOUND', 'Alias not found or already removed');
+  }
+
+  if (existing.isPrimary) {
+    throw new ApiError(
+      'CONFLICT',
+      'Cannot remove the primary username via the alias endpoint; promote another alias to primary first',
+    );
+  }
+
+  await withTransaction(async (tx) => {
+    const result = await tx.user.updateMany({
+      where: { username: normalizedUsername, deletedAt: null, isPrimary: false },
+      data: { deletedAt: new Date() },
+    });
+    if (!result || result.count === 0) {
+      throw new ApiError('CONFLICT', 'Alias was modified concurrently; removal rejected');
+    }
+  });
+
+  await recordActivity(prisma, {
+    username: normalizedUsername,
+    action: ACTIVITY_ACTIONS.ALIAS_REMOVED,
+    metadata: {
+      username: normalizedUsername,
+      address: existing.address,
+      is_primary: false,
+    },
+    req,
+  });
+
+  logger.info(`Removed owned alias ${normalizedUsername} (address: ${existing.address})`);
+
+  return {
+    username: normalizedUsername,
+    address: existing.address,
+    isPrimary: false,
+    removed: true,
+  };
+}
+
 module.exports = {
   transferAccount,
   removeAlias,
+  removeOwnedAlias,
 };
