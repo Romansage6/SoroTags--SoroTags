@@ -73,10 +73,23 @@ async function transferAccount(username, oldAddress, newAddress, oldSignature, n
     throw error;
   }
 
-  // 4. Atomically update the address in Prisma
-  const updatedUser = await prisma.user.update({
-    where: { username: normalizedUsername },
+  // 4. Atomically update the address in Prisma. The update is guarded by the
+  //    expected current address so a concurrent transfer cannot silently
+  //    overwrite a record that changed after our ownership check (no partial
+  //    or duplicate transfer).
+  const { count } = await prisma.user.updateMany({
+    where: { username: normalizedUsername, address: oldAddress },
     data: { address: newAddress },
+  });
+
+  if (count === 0) {
+    const error = new Error('Old address does not match current record');
+    error.statusCode = 409;
+    throw error;
+  }
+
+  const updatedUser = await prisma.user.findUnique({
+    where: { username: normalizedUsername },
   });
 
   logger.info(`Transferred username ${normalizedUsername} from ${oldAddress} to ${newAddress}`);

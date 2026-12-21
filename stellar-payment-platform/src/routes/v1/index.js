@@ -7,6 +7,7 @@ const webhookRoutes = require('./webhookRoutes');
 const statsRoutes = require('./statsRoutes');
 const historyRoutes = require('./historyRoutes');
 const exportRoutes = require('./exportRoutes');
+const accountExportRoutes = require('./accountExportRoutes');
 const paymentRoutes = require('./paymentRoutes');
 
 module.exports = (redisClient) => {
