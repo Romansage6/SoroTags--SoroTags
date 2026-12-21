@@ -475,6 +475,137 @@ router.delete(
   }),
 );
 
+// #230 — Remove a single alias owned by the requesting user. Ownership is
+// proven the same way the activity endpoint proves it: a signature over
+// `alias:<username>` made with an account key, passed in the
+// X-Stellar-Signature header (or the body) together with the signer address.
+// Only non-primary aliases can be removed here; the primary username is
+// unregistered through DELETE /register/:username.
+router.delete(
+  "/users/:username/aliases",
+  asyncHandler(async (req, res, next) => {
+    const username = normalizeNameTag(
+      typeof req.params.username === "string" ? req.params.username.trim() : "",
+    ).toLowerCase();
+
+    if (!username) {
+      return next(new ApiError("INVALID_INPUT", "Missing username parameter."));
+    }
+
+    const existing = await prisma.user.findFirst({
+      where: { username, deletedAt: null },
+      select: { username: true, address: true, isPrimary: true },
+    });
+
+    if (!existing) {
+      return next(new ApiError("NOT_FOUND", "Username not found."));
+    }
+
+    const signature = req.get("X-Stellar-Signature") || req.body?.signature;
+    const signerAddress =
+      req.get("X-Stellar-Signer") || req.body?.signerAddress;
+
+    if (!signature || !signerAddress) {
+      return next(
+        new ApiError(
+          "UNAUTHORIZED",
+          "Missing signature or signer address for ownership verification.",
+        ),
+      );
+    }
+
+    let signers;
+    try {
+      signers = await fetchAccountSigners(existing.address);
+    } catch (error) {
+      logger.error("Failed to fetch account signers:", error.message);
+      if (error.code === "UPSTREAM_ERROR") {
+        return next(error);
+      }
+      return next(
+        new ApiError(
+          "UNAUTHORIZED",
+          "Unable to verify ownership: account signers unavailable.",
+        ),
+      );
+    }
+
+    const signerKeys = (signers || [])
+      .map((signer) => signer.key || signer.publicKey || signer)
+      .filter((key) => typeof key === "string" && key.length > 0);
+
+    if (!signerKeys.includes(signerAddress)) {
+      return next(
+        new ApiError(
+          "UNAUTHORIZED",
+          "Signer is not authorized for this account.",
+        ),
+      );
+    }
+
+    const verification = await verifyMultiSignerThreshold(
+      existing.address,
+      signerKeys,
+      {
+        operationType: "alias",
+        providedSignatures: [signature],
+        signerAddress,
+      },
+    );
+
+    if (!verification.success) {
+      return next(
+        new ApiError(
+          "UNAUTHORIZED",
+          verification.errorMessage || "Signature verification failed.",
+        ),
+      );
+    }
+
+    if (existing.isPrimary) {
+      return next(
+        new ApiError(
+          "INVALID_INPUT",
+          "Cannot remove the primary username as an alias.",
+        ),
+      );
+    }
+
+    try {
+      await withTransaction(async (tx) => {
+        await tx.user.update({
+          where: { username },
+          data: { deletedAt: new Date() },
+        });
+      });
+
+      try {
+        await federationCache.del(username);
+      } catch (cacheError) {
+        logger.warn(
+          `Federation cache invalidation failed for ${username}:`,
+          cacheError.message,
+        );
+      }
+      invalidateFederationCache(username, existing.address);
+
+      await recordActivity(prisma, {
+        username,
+        action: ACTIVITY_ACTIONS.ALIAS_REMOVED,
+        metadata: { address: existing.address, is_primary: false },
+        req,
+      });
+
+      return res.status(200).json({ ok: true, username, deleted: true });
+    } catch (error) {
+      logger.error("Failed to remove alias:", error);
+      const dbError = new Error("Failed to remove alias", { cause: error });
+      dbError.statusCode = 500;
+      return next(dbError);
+    }
+  }),
+);
+
 // #599 — A user's own activity trail. Ownership is proven the same way the
 // webhook endpoints prove it: a signature over `activity:<username>` made with
 // the account key, passed in the X-Stellar-Signature header (or the body, as
