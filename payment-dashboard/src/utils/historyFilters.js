@@ -52,6 +52,7 @@ export function useHistoryFilters(history) {
     filters,
     setFilters,
     rows,
+    total: history.length,
     reset: () => setFilters(DEFAULT_HISTORY_FILTERS),
   };
 }
