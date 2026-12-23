@@ -222,6 +222,7 @@ const watchAccount = (accountId, startCursor = 'now') => {
   logger.info(`[${timestamp()}] 👁️  Watching payments for ${accountId} (cursor: ${startCursor})`);
 
   let closed = false;
+  let closeStream;
 
   const handleDisconnect = (error) => {
     if (closed) return;
@@ -238,11 +239,15 @@ const watchAccount = (accountId, startCursor = 'now') => {
       );
     }
 
+    // The SDK's EventSource auto-reconnects on its own. Close it here so the
+    // backoff reconnect is the only live stream; otherwise the same payment
+    // could be dispatched twice.
+    if (typeof closeStream === 'function') closeStream();
+
     activeStreams.delete(accountId);
     scheduleReconnect(accountId);
   };
 
-  let closeStream;
   try {
     closeStream = horizon
       .payments()
@@ -250,6 +255,8 @@ const watchAccount = (accountId, startCursor = 'now') => {
       .cursor(startCursor)
       .stream({
         onmessage: (payment) => {
+          // Ignore events from a stream we've already torn down.
+          if (closed) return;
           if (payment.type === 'payment' || payment.type_i === 1) {
             logger.info(formatPayment(payment, accountId));
 
