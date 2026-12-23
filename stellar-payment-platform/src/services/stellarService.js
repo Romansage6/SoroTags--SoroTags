@@ -29,6 +29,12 @@ const HORIZON_KEEP_ALIVE = process.env.HORIZON_KEEP_ALIVE !== 'false';
 const parsedMaxSockets = parseInt(process.env.HORIZON_MAX_SOCKETS, 10);
 const HORIZON_MAX_SOCKETS =
   Number.isFinite(parsedMaxSockets) && parsedMaxSockets > 0 ? parsedMaxSockets : 20;
+// Per-request HTTP timeout for standard Horizon calls (account, transaction and
+// payment lookups). Bounds each request so a stalled connection cannot hang
+// until the TCP timeout. Defaults to 10 000 ms.
+const parsedRequestTimeout = parseInt(process.env.HORIZON_REQUEST_TIMEOUT_MS, 10);
+const HORIZON_REQUEST_TIMEOUT_MS =
+  Number.isFinite(parsedRequestTimeout) && parsedRequestTimeout > 0 ? parsedRequestTimeout : 10000;
 
 // ---------------------------------------------------------------------------
 // Shared Keep-Alive HTTP/HTTPS Connection Pool Agents
@@ -77,6 +83,7 @@ if (horizon && horizon.httpClient && horizon.httpClient.defaults) {
     ...(horizon.httpClient.defaults.headers || {}),
     Connection: horizonAgents.keepAlive ? 'keep-alive' : 'close',
   };
+  horizon.httpClient.defaults.timeout = HORIZON_REQUEST_TIMEOUT_MS;
 }
 
 function getHorizonPoolStats() {
@@ -248,6 +255,7 @@ module.exports = {
   HORIZON_BASE,
   HORIZON_KEEP_ALIVE,
   HORIZON_MAX_SOCKETS,
+  HORIZON_REQUEST_TIMEOUT_MS,
   BREAKER_THRESHOLD,
   BREAKER_TIMEOUT,
   BREAKER_RESET_TIMEOUT,
