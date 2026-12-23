@@ -71,6 +71,26 @@ function verifyWebhook(rawBody, headers, secret) {
 }
 ```
 
+## Test Deliveries
+
+Owners can send a signed test event to a registered endpoint to check that the endpoint is reachable and verifies signatures correctly:
+
+```
+POST /webhooks/{id}/test
+```
+
+Request body (JSON), signed by the owner over the operation `webhook.test` (the signed message is `webhook.test:<username>`):
+
+```json
+{ "username": "alice", "signature": "<base64 Ed25519 signature>", "signerAddress": "G..." }
+```
+
+- Returns `200` with `{ "ok": true, "delivered": true, "event_id": "test-..." }` when the endpoint responds with a 2xx status.
+- Returns `502` with `{ "ok": false, "delivered": false, "error": { "code", "message" } }` when the endpoint responds with a non-2xx status, times out, or the URL is blocked.
+- Returns `404` when the webhook does not exist or belongs to another user.
+
+The event is sent synchronously, carries the same `X-Webhook-Signature`, `X-Webhook-Timestamp` and alias headers as real deliveries, and uses the event type `webhook.test` with `data.test: true`. Test events ignore the webhook's event filter. They are not queued or retried, and they do not change payment records, payment intents, or the webhook's failure state.
+
 ## Migration Checklist
 
 - [ ] Update verification code to read `X-Webhook-Signature`.

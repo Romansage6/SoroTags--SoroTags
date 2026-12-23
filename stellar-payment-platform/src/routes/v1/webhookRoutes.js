@@ -10,7 +10,8 @@ const { shouldFallbackToLocalRegistry } = require('../../utils');
 const { idempotencyMiddleware } = require('../../../middleware/idempotency');
 const { authenticateUsernameOwner } = require('../../services/ownershipService');
 const { ACTIVITY_ACTIONS, recordActivity } = require('../../services/activityService');
-const { encryptSecret } = require('../../utils/webhookSecret');
+const { encryptSecret, decryptSecret } = require('../../utils/webhookSecret');
+const { sendWebhook } = require('../../webhookWorker');
 
 module.exports = (redisClient) => {
   const router = express.Router();
@@ -23,6 +24,7 @@ module.exports = (redisClient) => {
 
 
 const DEFAULT_FEDERATION_DOMAIN = 'localhost';
+const WEBHOOK_TEST_OPERATION = 'webhook.test';
 
 const authenticateWebhookCall = (req) =>
   authenticateUsernameOwner({
@@ -458,6 +460,98 @@ router.delete('/webhooks/:id', asyncHandler(async (req, res, next) => {
     if (err.statusCode) return next(err);
     logger.error('[webhooks] DELETE /webhooks/:id failed:', err.message);
     const generic = new Error('Failed to delete webhook');
+    generic.statusCode = 500;
+    return next(generic);
+  }
+}));
+/**
+ * @openapi
+ * /webhooks/{id}/test:
+ *   post:
+ *     tags:
+ *       - v1
+ *     description: POST /webhooks/:id/test — sends one signed `webhook.test` event to the endpoint. Does not record payment events, change payment intents, or alter webhook failure state.
+ *     responses:
+ *       200:
+ *         description: Endpoint returned a 2xx response
+ *       502:
+ *         description: Delivery failed (non-2xx, timeout, or blocked target)
+ */
+router.post('/webhooks/:id/test', asyncHandler(async (req, res, next) => {
+  try {
+    if (!req.is('application/json')) {
+      return res.status(415).json({ error: 'Unsupported Media Type. Please send application/json' });
+    }
+
+    // The owner signs a fixed operation so a signature produced for another
+    // webhook action cannot be replayed to trigger a test delivery.
+    const user = await authenticateUsernameOwner({
+      username: req.body?.username,
+      signature: req.body?.signature,
+      signerAddress: req.body?.signerAddress,
+      operation: WEBHOOK_TEST_OPERATION,
+    });
+
+    const id = typeof req.params?.id === 'string' ? req.params.id.trim() : '';
+    if (!id) {
+      return res.status(400).json({ error: 'Webhook id is required in URL path.' });
+    }
+
+    let webhook = null;
+    try {
+      webhook = await prisma.webhook.findFirst({
+        where: { id, username: user.username },
+      });
+    } catch (error) {
+      if (!shouldFallbackToLocalRegistry(error)) throw error;
+      const rows = await poolAll(
+        'SELECT id, username, url, secret FROM webhooks WHERE id = $1 AND username = $2',
+        [id, user.username],
+      );
+      webhook = rows[0] || null;
+    }
+
+    if (!webhook) {
+      return res.status(404).json({ error: 'Webhook not found.' });
+    }
+
+    // Test events ignore the webhook's event filter so the owner can always
+    // verify the endpoint. They never enter the delivery queue, so no payment
+    // event row, payment intent transition, or retry is triggered.
+    const eventId = `test-${uuidv4()}`;
+    const payload = {
+      event: 'webhook.test',
+      event_id: eventId,
+      timestamp: new Date().toISOString(),
+      network: process.env.HORIZON_NETWORK || 'testnet',
+      data: { webhook_id: webhook.id, test: true },
+    };
+
+    const secret = decryptSecret(webhook.secret);
+    try {
+      await sendWebhook(webhook.url, payload, secret);
+    } catch (error) {
+      logger.warn(`[webhooks] Test delivery failed for webhook ${webhook.id}: ${error.message}`);
+      return res.status(502).json({
+        ok: false,
+        delivered: false,
+        event_id: eventId,
+        error: {
+          code: error.code || 'DELIVERY_FAILED',
+          message: error.message,
+        },
+      });
+    }
+
+    return res.status(200).json({
+      ok: true,
+      delivered: true,
+      event_id: eventId,
+    });
+  } catch (err) {
+    if (err.statusCode) return next(err);
+    logger.error('[webhooks] POST /webhooks/:id/test failed:', err.message);
+    const generic = new Error('Failed to send test webhook');
     generic.statusCode = 500;
     return next(generic);
   }
